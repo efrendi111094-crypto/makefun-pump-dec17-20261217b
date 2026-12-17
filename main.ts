@@ -33,6 +33,42 @@ const HARD_EXIT_SLOTS = 4200; // ~28 min: leave regardless
 const BUY_SLIPPAGE_BPS = 1500;
 const SELL_SLIPPAGE_BPS = 5000; // exits must fill
 
+// Fail hard on a mis-edited configuration instead of silently trading a
+// broken strategy for six hours. Every bound below holds for the values
+// above, so this never changes behaviour on a normal run; it only turns
+// a typo (inverted stakes, a stop above entry, slippage over 100%) into
+// an immediate, obvious crash at startup rather than bad orders later.
+function validateStrategyConfig(): void {
+  const bad = (what: string): never => {
+    throw new Error(`invalid strategy config: ${what}`);
+  };
+  if (!Number.isFinite(SOL) || SOL <= 0) bad('LAMPORTS_PER_SOL must be positive');
+  // Stake ladder must stay ordered and above the 0.01 SOL guardrail floor.
+  if (STAKE_MIN < 10_000_000n) bad('STAKE_MIN is below the 0.01 SOL guardrail');
+  if (!(STAKE_MIN <= STAKE_CAUTIOUS && STAKE_CAUTIOUS <= STAKE_BASE && STAKE_BASE <= STAKE_STRONG)) {
+    bad('stakes must satisfy MIN <= CAUTIOUS <= BASE <= STRONG');
+  }
+  if (!Number.isInteger(MAX_CONCURRENT) || MAX_CONCURRENT < 1 || MAX_CONCURRENT > 10) {
+    bad('MAX_CONCURRENT must be an integer in 1..10');
+  }
+  // The round-trip guardrail needs 20+ coins, so the buy budget must cover
+  // the target and the target itself must clear the guardrail.
+  if (TARGET_COINS < 20 || TARGET_COINS > MAX_BUYS_TOTAL) {
+    bad('TARGET_COINS must be >= 20 and <= MAX_BUYS_TOTAL');
+  }
+  if (!(STOP_LOSS > 0 && STOP_LOSS < 1)) bad('STOP_LOSS must be a ratio in (0, 1)');
+  if (!(TAKE_PROFIT > 1)) bad('TAKE_PROFIT must be a ratio above 1');
+  if (!(TRAIL_ARM > 1 && TRAIL_ARM <= TAKE_PROFIT)) bad('TRAIL_ARM must be in (1, TAKE_PROFIT]');
+  if (!(TRAIL_DROP > 0 && TRAIL_DROP < 1)) bad('TRAIL_DROP must be a ratio in (0, 1)');
+  if (!(TIME_STOP_SLOTS > 0 && TIME_STOP_SLOTS < HARD_EXIT_SLOTS)) {
+    bad('time stops must satisfy 0 < TIME_STOP_SLOTS < HARD_EXIT_SLOTS');
+  }
+  for (const [name, bps] of [['BUY_SLIPPAGE_BPS', BUY_SLIPPAGE_BPS], ['SELL_SLIPPAGE_BPS', SELL_SLIPPAGE_BPS]] as const) {
+    if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) bad(`${name} must be an integer in 0..10000`);
+  }
+}
+validateStrategyConfig();
+
 interface Coin {
   mint: string;
   createdSlot: number | null;
